@@ -41,7 +41,11 @@ jobs:
           cache: 'gradle'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        # v4 removes the retired legacy "tools" package from default packages;
+        # packages: '' avoids sdkmanager failing with "Failed to find package 'tools'".
+        uses: android-actions/setup-android@v4.0.4
+        with:
+          packages: ''
 
       - name: Install required SDK platforms and build-tools
         # :app compiles against API 36, :server against API 31
