@@ -1,0 +1,92 @@
+name: Build Test APK (Debug)
+
+# One-click build of an installable, debug-signed APK for testing.
+# Actions -> "Build Test APK (Debug)" -> "Run workflow" -> download the artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'Build type (Debug is signed with the debug key and directly installable)'
+        required: false
+        default: 'Debug'
+        type: choice
+        options:
+          - Debug
+          - Release
+      abis:
+        description: 'ABIs of libadb.so to build (arm64-v8a covers almost all modern phones)'
+        required: false
+        default: 'arm64-v8a'
+        type: choice
+        options:
+          - arm64-v8a
+          - all
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout Source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install required SDK platforms and build-tools
+        # :app compiles against API 36, :server against API 31
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-36" "platforms;android-31" "build-tools;36.0.0"
+
+      - name: Install libadb build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build cmake bison flex patch
+
+      - name: Set up Go (required by platform-tools get_source.py)
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Set up Android NDK r26d (for libadb.so)
+        run: |
+          curl -L --retry 5 --retry-delay 3 -o "$RUNNER_TEMP/ndk.zip" \
+            "https://dl.google.com/android/repository/android-ndk-r26d-linux.zip"
+          unzip -q "$RUNNER_TEMP/ndk.zip" -d "$RUNNER_TEMP"
+          NDK_DIR="$RUNNER_TEMP/android-ndk-r26d"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_DIR" >> "$GITHUB_ENV"
+          test -f "$NDK_DIR/build/cmake/android.toolchain.cmake" && echo "NDK toolchain OK"
+
+      - name: Build APK
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+        run: |
+          chmod +x gradlew
+          EXTRA_ARGS=()
+          if [ "${{ inputs.abis || 'arm64-v8a' }}" != "all" ]; then
+            EXTRA_ARGS+=("-PlibadbAbis=arm64-v8a")
+          fi
+          ./gradlew "assembleScrcpy${{ inputs.build_type || 'Debug' }}" "${EXTRA_ARGS[@]}" --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: scrcpy-test-apk
+          path: |
+            app/build/outputs/apk/scrcpy/debug/*.apk
+            app/build/outputs/apk/scrcpy/release/*.apk
+          if-no-files-found: error
+          retention-days: 30
